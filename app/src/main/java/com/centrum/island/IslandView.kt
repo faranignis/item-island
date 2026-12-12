@@ -14,6 +14,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.TypedValue
@@ -64,6 +65,8 @@ class IslandView(
     private val ticks = ArrayList<() -> Unit>()
     private var ticking = false
     private var faceView: FaceIdView? = null
+    private var flashStart = 0L
+    private var flashMs = 0L
     private val timerTotal = HashMap<String, Long>()
 
     private val clearFlash = Runnable {
@@ -211,6 +214,8 @@ class IslandView(
                 l.kind == Kind.FACEID -> if (l.level == 1) 1900L else 4000L
                 else -> 3200L
             }
+            flashStart = SystemClock.uptimeMillis()
+            flashMs = ms
             handler.postDelayed(clearFlash, ms)
             // pindai -> berhasil: animasikan tampilan yang sama, jangan dibangun ulang
             if (l.kind == Kind.FACEID && l.level == 1) faceView?.succeed()
@@ -894,29 +899,49 @@ class IslandView(
         return box
     }
 
+    /** Kartu notifikasi: kepala (ikon, aplikasi, lencana), garis waktu, lalu judul & isi. */
     private fun notifExpanded(l: Live): View {
         val root = vbox()
-        root.setPadding(dp(14), dp(12), dp(18), dp(12))
+        root.setPadding(dp(26), dp(22), dp(26), dp(20))
 
-        val top = hbox()
+        val head = hbox()
         val ic = l.icon
-        val pic: View = if (ic != null) roundedImage(ic, dp(21))
-        else IconView(context, IconView.Glyph.BELL, Pal.WHITE, Pal.SURFACE)
-        place(top, pic, dp(42), dp(42))
-        val col = vbox()
-        col.addView(txt(l.appName, 12f, Pal.GRAY))
-        val t = LinearLayout.LayoutParams(MP, WC)
-        t.topMargin = dp(3)
-        col.addView(txt(l.title, 15f, Pal.WHITE, true), t)
+        val pic: View = if (ic != null) roundedImage(ic, dp(9))
+        else IconView(context, IconView.Glyph.BELL, Pal.LIME)
+        place(head, pic, dp(30), dp(30))
+        val name = txt(l.appName, 17f, Pal.LIME, true)
+        val nlp = LinearLayout.LayoutParams(0, WC, 1f)
+        nlp.marginStart = dp(12)
+        nlp.marginEnd = dp(10)
+        head.addView(name, nlp)
+        val badge = txt("baru", 15f, Color.BLACK, true)
+        badge.gravity = Gravity.CENTER
+        val bg = GradientDrawable()
+        bg.cornerRadius = dp(15).toFloat()
+        bg.setColor(Pal.YELLOW)
+        badge.background = bg
+        badge.setPadding(dp(14), 0, dp(14), 0)
+        place(head, badge, WC, dp(30))
+        root.addView(head, LinearLayout.LayoutParams(MP, WC))
+
+        // garis bergerak selama kartu tampil; penuh = kartu menutup
+        val track = TrackView(context) {
+            if (flashMs <= 0L) 0f else (SystemClock.uptimeMillis() - flashStart).toFloat() / flashMs
+        }
+        val klp = LinearLayout.LayoutParams(MP, dp(24))
+        klp.topMargin = dp(14)
+        root.addView(track, klp)
+
+        if (l.title.isNotEmpty()) {
+            val t = LinearLayout.LayoutParams(MP, WC)
+            t.topMargin = dp(10)
+            root.addView(txt(l.title, 17f, Pal.LIME, true), t)
+        }
         if (l.subtitle.isNotEmpty()) {
             val s = LinearLayout.LayoutParams(MP, WC)
-            s.topMargin = dp(2)
-            col.addView(txt(l.subtitle, 14f, Pal.GRAY, false, 2), s)
+            s.topMargin = dp(5)
+            root.addView(txt(l.subtitle, 14f, Pal.LIME_SOFT, false, 2), s)
         }
-        val clp = LinearLayout.LayoutParams(0, WC, 1f)
-        clp.marginStart = dp(12)
-        top.addView(col, clp)
-        root.addView(top, LinearLayout.LayoutParams(MP, WC))
 
         val ar = actionsRow(l)
         if (ar != null) {
