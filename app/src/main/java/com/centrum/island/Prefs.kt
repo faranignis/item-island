@@ -28,6 +28,11 @@ class Prefs(ctx: Context) {
         get() = b("always", true)
         set(v) { putB("always", v) }
 
+    // Garis tepi tipis supaya pulau tetap terlihat di wallpaper gelap
+    var outlineEnabled: Boolean
+        get() = b("outline", true)
+        set(v) { putB("outline", v) }
+
     var mediaEnabled: Boolean
         get() = b("media", true)
         set(v) { putB("media", v) }

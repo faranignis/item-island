@@ -212,6 +212,7 @@ class MainActivity : Activity() {
         root.addView(gap(8))
         val c5 = cardBox()
         toggle(c5, "Selalu tampilkan pil", prefs.alwaysShow) { prefs.alwaysShow = it }
+        toggle(c5, "Outline tipis (untuk wallpaper gelap)", prefs.outlineEnabled) { prefs.outlineEnabled = it }
         toggle(c5, "Musik", prefs.mediaEnabled) { prefs.mediaEnabled = it }
         toggle(c5, "Panggilan telepon", prefs.callEnabled) { prefs.callEnabled = it }
         toggle(c5, "Timer & stopwatch", prefs.timerEnabled) { prefs.timerEnabled = it }

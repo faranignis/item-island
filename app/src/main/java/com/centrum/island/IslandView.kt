@@ -6,8 +6,10 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -21,7 +23,6 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
-import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -59,6 +60,7 @@ class IslandView(
     private var curH = 0
     private var curR = 0f
     private var morph: ValueAnimator? = null
+    private val fade = PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
     private val ticks = ArrayList<() -> Unit>()
     private var ticking = false
     private var faceView: FaceIdView? = null
@@ -105,12 +107,31 @@ class IslandView(
         }
     })
 
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.argb(80, 255, 255, 255)
+        strokeWidth = resources.displayMetrics.density
+    }
+
+    /** Sisi kiri bentuk yang terlihat; view bisa lebih besar dari bentuknya saat animasi. */
+    private fun shapeLeft(viewWidth: Int): Int = (viewWidth - curW) / 2
+
+    override fun dispatchDraw(c: Canvas) {
+        super.dispatchDraw(c)
+        if (!prefs.outlineEnabled) return
+        val half = edge.strokeWidth / 2f
+        val left = shapeLeft(width).toFloat()
+        val r = maxOf(0f, curR - half)
+        c.drawRoundRect(left + half, half, left + curW - half, curH - half, r, r, edge)
+    }
+
     init {
         setBackgroundColor(Color.BLACK)
         clipToOutline = true
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
-                outline.setRoundRect(0, 0, view.width, view.height, curR)
+                val left = shapeLeft(view.width)
+                outline.setRoundRect(left, 0, left + curW, curH, curR)
             }
         }
         addView(holder, LayoutParams(MP, MP))
@@ -132,17 +153,28 @@ class IslandView(
     fun newLayoutParams(): LayoutParams =
         LayoutParams(curW, curH, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
 
-    private fun setSize(w: Int, h: Int, r: Float) {
+    /** Ukuran view yang sebenarnya. Hanya dipanggil di awal dan akhir animasi. */
+    private fun setBounds(w: Int, h: Int) {
+        val lp = layoutParams ?: return
+        if (lp.width == w && lp.height == h) return
+        lp.width = w
+        lp.height = h
+        layoutParams = lp
+    }
+
+    /** Bentuk yang terlihat. Murah, aman dipanggil setiap frame. */
+    private fun setShape(w: Int, h: Int, r: Float) {
         curW = w
         curH = h
         curR = if (r < 0f) 0f else r
-        val lp = layoutParams
-        if (lp != null) {
-            lp.width = curW
-            lp.height = curH
-            layoutParams = lp
-        }
+        for (i in 0 until holder.childCount) centerChild(holder.getChildAt(i))
         invalidateOutline()
+        invalidate()
+    }
+
+    private fun centerChild(v: View) {
+        val h = v.layoutParams?.height ?: return
+        v.translationY = (curH - h) / 2f
     }
 
     private fun syncWindow(w: Int, h: Int) {
@@ -203,6 +235,7 @@ class IslandView(
     override fun onConfig() {
         lastSig = ""
         decide(false)
+        invalidate()
     }
 
     fun clearAll() {
@@ -294,24 +327,28 @@ class IslandView(
     private fun transition(content: View?, w: Int, h: Int, r: Float, prev: Mode, anim: Boolean) {
         morph?.cancel()
 
-        // ganti isi: yang lama memudar, yang baru muncul sedikit terlambat
+        // ganti isi: yang lama memudar, yang baru muncul menyusul dengan tumpang tindih
         for (i in holder.childCount - 1 downTo 0) {
             val v = holder.getChildAt(i)
             v.animate().cancel()
             if (anim) {
-                v.animate().alpha(0f).setDuration(110L).withEndAction { holder.removeView(v) }.start()
+                v.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f)
+                    .setStartDelay(0L).setDuration(140L).setInterpolator(fade)
+                    .withLayer().withEndAction { holder.removeView(v) }.start()
             } else {
                 holder.removeView(v)
             }
         }
         if (content != null) {
-            holder.addView(content, LayoutParams(w, h, Gravity.CENTER))
+            holder.addView(content, LayoutParams(w, h, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            centerChild(content)
             if (anim) {
                 content.alpha = 0f
-                content.scaleX = 0.9f
-                content.scaleY = 0.9f
+                content.scaleX = 0.92f
+                content.scaleY = 0.92f
                 content.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                    .setStartDelay(120L).setDuration(280L).start()
+                    .setStartDelay(70L).setDuration(320L).setInterpolator(fade)
+                    .withLayer().start()
             }
         }
 
@@ -321,28 +358,32 @@ class IslandView(
         val hidden = mode == Mode.IDLE && !prefs.alwaysShow
         val targetAlpha = if (hidden) 0f else 1f
 
-        // jendela dibesarkan dulu supaya animasi tidak terpotong
-        syncWindow(maxOf(startW, w), maxOf(startH, h))
-
         if (!anim) {
             alpha = targetAlpha
-            setSize(w, h, r)
+            setBounds(w, h)
+            setShape(w, h, r)
             syncWindow(w, h)
             return
         }
+
+        // view & jendela dibesarkan sekali di awal (plus ruang untuk pantulan pegas)
+        val boundW = maxOf(startW, w) + dp(16)
+        val boundH = maxOf(startH, h) + dp(12)
+        setBounds(boundW, boundH)
+        syncWindow(boundW, boundH)
 
         animate().cancel()
         animate().alpha(targetAlpha).setDuration(250L).start()
 
         val grow = w.toLong() * h >= startW.toLong() * startH
         val va = ValueAnimator.ofFloat(0f, 1f)
-        va.duration = if (grow) 540L else 380L
-        va.interpolator = if (grow) OvershootInterpolator(1.15f) else PathInterpolator(0.2f, 0f, 0f, 1f)
+        va.duration = if (grow) 600L else 480L
+        va.interpolator = if (grow) Spring(0.76f, 14f, va.duration) else Spring(0.95f, 17f, va.duration)
         va.addUpdateListener { a ->
             val t = a.animatedValue as Float
-            setSize(
-                (startW + (w - startW) * t).toInt(),
-                (startH + (h - startH) * t).toInt(),
+            setShape(
+                minOf((startW + (w - startW) * t).toInt(), boundW),
+                minOf((startH + (h - startH) * t).toInt(), boundH),
                 startR + (r - startR) * t
             )
         }
@@ -354,7 +395,8 @@ class IslandView(
 
             override fun onAnimationEnd(animation: Animator) {
                 if (!cancelled) {
-                    setSize(w, h, r)
+                    setShape(w, h, r)
+                    setBounds(w, h)
                     syncWindow(w, h)
                 }
             }

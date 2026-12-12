@@ -18,6 +18,8 @@ Bluetooth, dan notifikasi.
 | Bluetooth | – | nama perangkat tersambung |
 | Notifikasi | – | ikon, aplikasi, judul, isi |
 
+Outline tipis di tepi pulau bisa dinyalakan/dimatikan di bagian **Fitur** (aktif secara bawaan).
+
 Gesture: ketuk pulau untuk membuka, ketuk kartu untuk membuka aplikasinya, geser ke atas untuk menutup.
 Di dalam aplikasi ada pratinjau hidup, slider lebar/tinggi/posisi pil, dan saklar tiap fitur.
 

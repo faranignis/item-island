@@ -1,5 +1,6 @@
 package com.centrum.island
 
+import android.animation.TimeInterpolator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -11,7 +12,9 @@ import android.os.SystemClock
 import android.view.View
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** Ikon vektor yang digambar sendiri di grid 24 x 24, dengan lingkaran latar opsional. */
 class IconView(
@@ -215,6 +218,20 @@ class WaveView(ctx: Context, private val active: Boolean, barColor: Int) : View(
         }
         if (active) postInvalidateOnAnimation()
     }
+}
+
+/** Kurva pegas teredam: mulai lembut, lalu memantul tipis sebelum diam. */
+class Spring(private val damping: Float, private val freq: Float, durationMs: Long) : TimeInterpolator {
+    private val seconds = durationMs / 1000f
+    private val end = raw(seconds)
+
+    private fun raw(t: Float): Float {
+        val decay = damping * freq
+        val wd = freq * sqrt(1f - damping * damping)
+        return 1f - exp(-decay * t) * (cos(wd * t) + decay / wd * sin(wd * t))
+    }
+
+    override fun getInterpolation(input: Float): Float = raw(input * seconds) / end
 }
 
 /** Bar progres lagu. */
