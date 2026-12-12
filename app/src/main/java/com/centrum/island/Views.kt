@@ -256,43 +256,6 @@ class ProgressView(ctx: Context, private val frac: () -> Float) : View(ctx) {
     }
 }
 
-/** Garis tebal dengan titik ujung dan penanda posisi yang bercahaya (gaya peta kereta). */
-class TrackView(ctx: Context, private val frac: () -> Float) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rect = RectF()
-
-    override fun onDraw(c: Canvas) {
-        val d = resources.displayMetrics.density
-        val th = 18f * d
-        val cy = height / 2f
-        val f = frac().coerceIn(0f, 1f)
-        val first = th / 2f
-        val last = width - th / 2f
-        val x = first + (last - first) * f
-
-        p.color = Pal.LIME_DIM
-        rect.set(0f, cy - th / 2f, width.toFloat(), cy + th / 2f)
-        c.drawRoundRect(rect, th / 2f, th / 2f, p)
-        p.color = Pal.LIME
-        rect.set(0f, cy - th / 2f, x + th / 2f, cy + th / 2f)
-        c.drawRoundRect(rect, th / 2f, th / 2f, p)
-
-        p.color = Color.BLACK
-        c.drawCircle(first, cy, 4f * d, p)
-        c.drawCircle(last, cy, 4f * d, p)
-
-        p.color = Pal.LIME
-        p.alpha = 90
-        c.drawCircle(x, cy, 12f * d, p)
-        p.alpha = 255
-        c.drawCircle(x, cy, 10f * d, p)
-        p.color = Color.WHITE
-        c.drawCircle(x, cy, 6f * d, p)
-
-        if (f < 1f) postInvalidateOnAnimation()
-    }
-}
-
 /** Baterai berbentuk kapsul dengan isi sesuai persentase. */
 class BatteryView(ctx: Context, private val level: Int, private val color: Int) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)

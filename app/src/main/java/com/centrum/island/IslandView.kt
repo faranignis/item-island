@@ -10,11 +10,11 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.TypedValue
@@ -65,8 +65,6 @@ class IslandView(
     private val ticks = ArrayList<() -> Unit>()
     private var ticking = false
     private var faceView: FaceIdView? = null
-    private var flashStart = 0L
-    private var flashMs = 0L
     private val timerTotal = HashMap<String, Long>()
 
     private val clearFlash = Runnable {
@@ -116,27 +114,52 @@ class IslandView(
         strokeWidth = resources.displayMetrics.density
     }
 
-    /** Sisi kiri bentuk yang terlihat; view bisa lebih besar dari bentuknya saat animasi. */
-    private fun shapeLeft(viewWidth: Int): Int = (viewWidth - curW) / 2
+    private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val shape = Path()
+    private var curSmooth = 0f
+
+    /**
+     * Kotak bersudut lengkung menerus (squircle). smooth 0 = sudut bulat biasa,
+     * 1 = lengkungan mulai lebih awal seperti kartu iPhone.
+     * View bisa lebih besar dari bentuknya saat animasi, jadi bentuk diletakkan di tengah.
+     */
+    private fun buildShape(inset: Float) {
+        val l = (width - curW) / 2f + inset
+        val t = inset
+        val r = l + curW - inset * 2f
+        val b = t + curH - inset * 2f
+        val radius = maxOf(0f, curR - inset)
+        val e = minOf(radius * (1f + 0.28f * curSmooth), (r - l) / 2f, (b - t) / 2f)
+        // bila ruangnya sempit (pil), kembali ke lingkaran biasa
+        val s = if (radius > 0f) ((e / radius - 1f) / 0.28f).coerceIn(0f, 1f) else 0f
+        val c = e * (0.4477f - 0.1707f * s)
+        shape.reset()
+        shape.moveTo(l + e, t)
+        shape.lineTo(r - e, t)
+        shape.cubicTo(r - c, t, r, t + c, r, t + e)
+        shape.lineTo(r, b - e)
+        shape.cubicTo(r, b - c, r - c, b, r - e, b)
+        shape.lineTo(l + e, b)
+        shape.cubicTo(l + c, b, l, b - c, l, b - e)
+        shape.lineTo(l, t + e)
+        shape.cubicTo(l, t + c, l + c, t, l + e, t)
+        shape.close()
+    }
 
     override fun dispatchDraw(c: Canvas) {
+        buildShape(0f)
+        c.drawPath(shape, body)
+        val save = c.save()
+        c.clipPath(shape)
         super.dispatchDraw(c)
+        c.restoreToCount(save)
         if (!prefs.outlineEnabled) return
-        val half = edge.strokeWidth / 2f
-        val left = shapeLeft(width).toFloat()
-        val r = maxOf(0f, curR - half)
-        c.drawRoundRect(left + half, half, left + curW - half, curH - half, r, r, edge)
+        buildShape(edge.strokeWidth / 2f)
+        c.drawPath(shape, edge)
     }
 
     init {
-        setBackgroundColor(Color.BLACK)
-        clipToOutline = true
-        outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: Outline) {
-                val left = shapeLeft(view.width)
-                outline.setRoundRect(left, 0, left + curW, curH, curR)
-            }
-        }
+        setWillNotDraw(false)
         addView(holder, LayoutParams(MP, MP))
         curW = idleW()
         curH = idleH()
@@ -171,7 +194,6 @@ class IslandView(
         curH = h
         curR = if (r < 0f) 0f else r
         for (i in 0 until holder.childCount) centerChild(holder.getChildAt(i))
-        invalidateOutline()
         invalidate()
     }
 
@@ -214,8 +236,6 @@ class IslandView(
                 l.kind == Kind.FACEID -> if (l.level == 1) 1900L else 4000L
                 else -> 3200L
             }
-            flashStart = SystemClock.uptimeMillis()
-            flashMs = ms
             handler.postDelayed(clearFlash, ms)
             // pindai -> berhasil: animasikan tampilan yang sama, jangan dibangun ulang
             if (l.kind == Kind.FACEID && l.level == 1) faceView?.succeed()
@@ -323,7 +343,11 @@ class IslandView(
                 content = c
                 newW = w
                 newH = maxOf(c.measuredHeight, idleH())
-                newR = minOf(dp(if (l.kind == Kind.FACEID) 38 else 42).toFloat(), newH / 2f)
+                newR = when (l.kind) {
+                    Kind.NOTIF -> minOf(w * 0.13f, newH / 2f)
+                    Kind.FACEID -> minOf(dp(38).toFloat(), newH / 2f)
+                    else -> minOf(dp(42).toFloat(), newH / 2f)
+                }
             }
         }
         transition(content, newW, newH, newR, prev, anim)
@@ -360,11 +384,14 @@ class IslandView(
         val startW = curW
         val startH = curH
         val startR = curR
+        val startSmooth = curSmooth
+        val smooth = if (mode == Mode.EXPANDED && shown?.kind == Kind.NOTIF) 1f else 0f
         val hidden = mode == Mode.IDLE && !prefs.alwaysShow
         val targetAlpha = if (hidden) 0f else 1f
 
         if (!anim) {
             alpha = targetAlpha
+            curSmooth = smooth
             setBounds(w, h)
             setShape(w, h, r)
             syncWindow(w, h)
@@ -386,6 +413,7 @@ class IslandView(
         va.interpolator = if (grow) Spring(0.76f, 14f, va.duration) else Spring(0.95f, 17f, va.duration)
         va.addUpdateListener { a ->
             val t = a.animatedValue as Float
+            curSmooth = startSmooth + (smooth - startSmooth) * t.coerceIn(0f, 1f)
             setShape(
                 minOf((startW + (w - startW) * t).toInt(), boundW),
                 minOf((startH + (h - startH) * t).toInt(), boundH),
@@ -400,6 +428,7 @@ class IslandView(
 
             override fun onAnimationEnd(animation: Animator) {
                 if (!cancelled) {
+                    curSmooth = smooth
                     setShape(w, h, r)
                     setBounds(w, h)
                     syncWindow(w, h)
@@ -899,49 +928,31 @@ class IslandView(
         return box
     }
 
-    /** Kartu notifikasi: kepala (ikon, aplikasi, lencana), garis waktu, lalu judul & isi. */
     private fun notifExpanded(l: Live): View {
         val root = vbox()
-        root.setPadding(dp(26), dp(22), dp(26), dp(20))
+        root.setPadding(dp(24), dp(20), dp(24), dp(20))
+        root.gravity = Gravity.CENTER_VERTICAL
+        root.minimumHeight = (widthFor(Kind.NOTIF) * 0.4f).toInt()
 
-        val head = hbox()
+        val top = hbox()
         val ic = l.icon
-        val pic: View = if (ic != null) roundedImage(ic, dp(9))
-        else IconView(context, IconView.Glyph.BELL, Pal.LIME)
-        place(head, pic, dp(30), dp(30))
-        val name = txt(l.appName, 17f, Pal.LIME, true)
-        val nlp = LinearLayout.LayoutParams(0, WC, 1f)
-        nlp.marginStart = dp(12)
-        nlp.marginEnd = dp(10)
-        head.addView(name, nlp)
-        val badge = txt("baru", 15f, Color.BLACK, true)
-        badge.gravity = Gravity.CENTER
-        val bg = GradientDrawable()
-        bg.cornerRadius = dp(15).toFloat()
-        bg.setColor(Pal.YELLOW)
-        badge.background = bg
-        badge.setPadding(dp(14), 0, dp(14), 0)
-        place(head, badge, WC, dp(30))
-        root.addView(head, LinearLayout.LayoutParams(MP, WC))
-
-        // garis bergerak selama kartu tampil; penuh = kartu menutup
-        val track = TrackView(context) {
-            if (flashMs <= 0L) 0f else (SystemClock.uptimeMillis() - flashStart).toFloat() / flashMs
-        }
-        val klp = LinearLayout.LayoutParams(MP, dp(24))
-        klp.topMargin = dp(14)
-        root.addView(track, klp)
-
-        if (l.title.isNotEmpty()) {
-            val t = LinearLayout.LayoutParams(MP, WC)
-            t.topMargin = dp(10)
-            root.addView(txt(l.title, 17f, Pal.LIME, true), t)
-        }
+        val pic: View = if (ic != null) roundedImage(ic, dp(21))
+        else IconView(context, IconView.Glyph.BELL, Pal.WHITE, Pal.SURFACE)
+        place(top, pic, dp(42), dp(42))
+        val col = vbox()
+        col.addView(txt(l.appName, 12f, Pal.GRAY))
+        val t = LinearLayout.LayoutParams(MP, WC)
+        t.topMargin = dp(3)
+        col.addView(txt(l.title, 15f, Pal.WHITE, true), t)
         if (l.subtitle.isNotEmpty()) {
             val s = LinearLayout.LayoutParams(MP, WC)
-            s.topMargin = dp(5)
-            root.addView(txt(l.subtitle, 14f, Pal.LIME_SOFT, false, 2), s)
+            s.topMargin = dp(2)
+            col.addView(txt(l.subtitle, 14f, Pal.GRAY, false, 2), s)
         }
+        val clp = LinearLayout.LayoutParams(0, WC, 1f)
+        clp.marginStart = dp(12)
+        top.addView(col, clp)
+        root.addView(top, LinearLayout.LayoutParams(MP, WC))
 
         val ar = actionsRow(l)
         if (ar != null) {

@@ -16,7 +16,7 @@ Bluetooth, dan notifikasi.
 | Jangan Ganggu | – | bulan + Aktif / Mati |
 | Face ID (animasi) | – | pindai saat layar terkunci menyala, centang saat terbuka |
 | Bluetooth | – | nama perangkat tersambung |
-| Notifikasi | – | ikon + aplikasi + lencana, garis sisa waktu, judul, isi |
+| Notifikasi | – | ikon, aplikasi, judul, isi |
 
 Outline tipis di tepi pulau bisa dinyalakan/dimatikan di bagian **Fitur** (aktif secara bawaan).
 

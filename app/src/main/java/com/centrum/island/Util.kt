@@ -21,10 +21,6 @@ object Pal {
     val BLUE: Int = Color.parseColor("#0A84FF")
     val PINK: Int = Color.parseColor("#FF375F")
     val PURPLE: Int = Color.parseColor("#5E5CE6")
-    val LIME: Int = Color.parseColor("#B6FF7A")
-    val LIME_SOFT: Int = Color.parseColor("#8FCB68")
-    val LIME_DIM: Int = Color.parseColor("#2F6B1F")
-    val YELLOW: Int = Color.parseColor("#FFF04D")
     val PURPLE_TEXT: Int = Color.parseColor("#7D7AFF")
     val ORANGE_DIM: Int = Color.parseColor("#5C3D0A")
 }
