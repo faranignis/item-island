@@ -67,6 +67,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         lp.y = dp(prefs.offsetYDp)
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         lp.title = "Centrum"
+        disableMoveAnimation(lp)
 
         try {
             wm.addView(r, lp)
@@ -104,19 +105,32 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         island = null
     }
 
+    /** Matikan animasi geser bawaan sistem saat ukuran jendela berubah (tidak semua HP mengizinkan). */
+    private fun disableMoveAnimation(p: WindowManager.LayoutParams) {
+        try {
+            val field = WindowManager.LayoutParams::class.java.getField("privateFlags")
+            field.setInt(p, field.getInt(p) or 0x40) // PRIVATE_FLAG_NO_MOVE_ANIMATION
+        } catch (e: Exception) {
+        }
+    }
+
     // ---------------------------------------------------------------- Host
 
     override fun resizeWindow(w: Int, h: Int, touchable: Boolean) {
         if (!attached) return
         val r = root ?: return
-        lp.width = w
-        lp.height = h
-        lp.y = dp(prefs.offsetYDp)
-        lp.flags = if (touchable) {
+        val y = dp(prefs.offsetYDp)
+        val flags = if (touchable) {
             lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         } else {
             lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
+        // jangan sentuh jendela kalau tidak ada yang berubah
+        if (lp.width == w && lp.height == h && lp.y == y && lp.flags == flags) return
+        lp.width = w
+        lp.height = h
+        lp.y = y
+        lp.flags = flags
         try {
             wm.updateViewLayout(r, lp)
         } catch (e: Exception) {

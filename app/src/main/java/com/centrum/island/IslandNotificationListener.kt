@@ -8,6 +8,8 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -26,6 +28,9 @@ class IslandNotificationListener : NotificationListenerService() {
     private var sessionManager: MediaSessionManager? = null
     private var artSrc: Bitmap? = null
     private var artScaled: Bitmap? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val removeMedia = Runnable { IslandBus.remove("media") }
+    private val lastNotif = HashMap<String, Pair<String, Long>>()
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
         bindSessions(list)
@@ -55,6 +60,7 @@ class IslandNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        main.removeCallbacks(removeMedia)
         try {
             sessionManager?.removeOnActiveSessionsChangedListener(sessionsListener)
         } catch (e: Exception) {
@@ -234,6 +240,12 @@ class IslandNotificationListener : NotificationListenerService() {
         } catch (e: Exception) {
         }
 
+        val content = title + "|" + text
+        val now = SystemClock.elapsedRealtime()
+        val last = lastNotif[sbn.key]
+        if (last != null && last.first == content && now - last.second < 60000L) return
+        lastNotif[sbn.key] = content to now
+
         val l = Live("notif", Kind.NOTIF)
         l.appName = appLabel(pkg)
         l.title = title
@@ -285,6 +297,11 @@ class IslandNotificationListener : NotificationListenerService() {
         publishMedia()
     }
 
+    private fun removeMediaSoon() {
+        main.removeCallbacks(removeMedia)
+        main.postDelayed(removeMedia, 900L)
+    }
+
     private fun publishMedia() {
         if (!prefs.mediaEnabled) {
             IslandBus.remove("media")
@@ -308,7 +325,7 @@ class IslandNotificationListener : NotificationListenerService() {
         }
         val c = pick
         if (c == null) {
-            IslandBus.remove("media")
+            removeMediaSoon()
             return
         }
         val md = c.metadata
@@ -317,7 +334,7 @@ class IslandNotificationListener : NotificationListenerService() {
         val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: ""
         if (title.isBlank() && artist.isBlank()) {
-            IslandBus.remove("media")
+            removeMediaSoon()
             return
         }
 
@@ -335,7 +352,12 @@ class IslandNotificationListener : NotificationListenerService() {
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
         if (src != null) {
-            if (src !== artSrc) {
+            val same = try {
+                artSrc?.let { it === src || it.sameAs(src) } == true
+            } catch (e: Exception) {
+                false
+            }
+            if (!same) {
                 artSrc = src
                 artScaled = try {
                     Bitmap.createScaledBitmap(src, 192, 192, true)
@@ -365,6 +387,7 @@ class IslandNotificationListener : NotificationListenerService() {
                 }
             }
         }
+        main.removeCallbacks(removeMedia)
         IslandBus.submit(l)
     }
 }

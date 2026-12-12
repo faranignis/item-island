@@ -117,6 +117,9 @@ class IslandView(
     private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
     private val shape = Path()
     private var curSmooth = 0f
+    private var targetW = -1
+    private var targetH = -1
+    private var titleChangedAt = 0L
 
     /**
      * Kotak bersudut lengkung menerus (squircle). smooth 0 = sudut bulat biasa,
@@ -203,7 +206,7 @@ class IslandView(
     }
 
     private fun syncWindow(w: Int, h: Int) {
-        host.resizeWindow(w + dp(28), h + dp(24), mode != Mode.IDLE)
+        host.resizeWindow(maxOf(w, compactW()) + dp(28), h + dp(24), mode != Mode.IDLE)
     }
 
     // ---------------------------------------------------------------- Sink
@@ -217,6 +220,12 @@ class IslandView(
                 timerTotal[l.key] = maxOf(timerTotal[l.key] ?: 0L, l.timerMs())
             }
             lastTitle[l.key] = l.title
+            var newSong = false
+            if (l.kind == Kind.MEDIA && prevTitle != l.title) {
+                val now = SystemClock.uptimeMillis()
+                newSong = prevTitle != null && now - titleChangedAt > 15000L
+                titleChangedAt = now
+            }
             wasIncoming[l.key] = l.incoming
             if (l.kind == Kind.CALL) {
                 if (l.incoming) {
@@ -224,7 +233,7 @@ class IslandView(
                 } else if (prevIncoming && expandedKey == l.key) {
                     expandedKey = null
                 }
-            } else if (l.kind == Kind.MEDIA && prevTitle != null && prevTitle != l.title && l.playing) {
+            } else if (newSong && l.playing) {
                 expandedKey = l.key
                 scheduleCollapse(3500L)
             }
@@ -312,6 +321,7 @@ class IslandView(
         if (s == lastSig) return
         lastSig = s
         val prev = mode
+        val prevKey = shown?.key
         mode = m
         shown = l
         ticks.clear()
@@ -350,7 +360,26 @@ class IslandView(
                 }
             }
         }
+        // aktivitas & ukuran sama (mis. status putar berubah): ganti isi saja, tanpa denyut.
+        // Morph yang sedang berjalan dibiarkan selesai, tidak diulang dari awal.
+        if (anim && m == prev && l?.key == prevKey && newW == targetW && newH == targetH) {
+            swapContent(content, newW, newH)
+            return
+        }
+        targetW = newW
+        targetH = newH
         transition(content, newW, newH, newR, prev, anim)
+    }
+
+    private fun swapContent(content: View?, w: Int, h: Int) {
+        for (i in holder.childCount - 1 downTo 0) {
+            holder.getChildAt(i).animate().cancel()
+            holder.removeViewAt(i)
+        }
+        if (content != null) {
+            holder.addView(content, LayoutParams(w, h, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            centerChild(content)
+        }
     }
 
     private fun transition(content: View?, w: Int, h: Int, r: Float, prev: Mode, anim: Boolean) {
@@ -361,7 +390,7 @@ class IslandView(
             val v = holder.getChildAt(i)
             v.animate().cancel()
             if (anim) {
-                v.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f)
+                v.animate().alpha(0f)
                     .setStartDelay(0L).setDuration(140L).setInterpolator(fade)
                     .withLayer().withEndAction { holder.removeView(v) }.start()
             } else {
@@ -373,8 +402,9 @@ class IslandView(
             centerChild(content)
             if (anim) {
                 content.alpha = 0f
-                content.scaleX = 0.92f
-                content.scaleY = 0.92f
+                val from = if (mode == Mode.EXPANDED) 0.92f else 1f
+                content.scaleX = from
+                content.scaleY = from
                 content.animate().alpha(1f).scaleX(1f).scaleY(1f)
                     .setStartDelay(70L).setDuration(320L).setInterpolator(fade)
                     .withLayer().start()
@@ -410,7 +440,9 @@ class IslandView(
         val grow = w.toLong() * h >= startW.toLong() * startH
         val va = ValueAnimator.ofFloat(0f, 1f)
         va.duration = if (grow) 600L else 480L
-        va.interpolator = if (grow) Spring(0.76f, 14f, va.duration) else Spring(0.95f, 17f, va.duration)
+        // pantulan hanya saat kartu dibuka; kembali ke pil harus langsung diam
+        va.interpolator = if (grow && mode == Mode.EXPANDED) Spring(0.82f, 14f, va.duration)
+        else Spring(0.999f, 17f, va.duration)
         va.addUpdateListener { a ->
             val t = a.animatedValue as Float
             curSmooth = startSmooth + (smooth - startSmooth) * t.coerceIn(0f, 1f)
