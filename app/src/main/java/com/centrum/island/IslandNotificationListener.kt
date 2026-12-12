@@ -133,7 +133,12 @@ class IslandNotificationListener : NotificationListenerService() {
             ongoing && chrono -> {
                 if (prefs.timerEnabled) handleTimer(sbn, n, ex, title)
             }
-            ongoing -> return
+            ongoing -> {
+                // timer yang dijeda tidak lagi punya chronometer: jangan biarkan terus berjalan
+                if (keyMap[sbn.key]?.startsWith("timer:") == true) {
+                    keyMap.remove(sbn.key)?.let { IslandBus.remove(it) }
+                }
+            }
             else -> {
                 if (initial || !prefs.notifEnabled) return
                 handleNotif(sbn, n, title, text, pkg)
@@ -152,7 +157,13 @@ class IslandNotificationListener : NotificationListenerService() {
         l.incoming = !ongoingCall
         l.subtitle = if (l.incoming) "Panggilan masuk" else text
         l.whenMs = if (n.`when` > 0L) n.`when` else System.currentTimeMillis()
-        l.icon = appIcon(sbn.packageName)
+        // foto kontak bila ada
+        val photo = try {
+            Util.toBitmap(n.getLargeIcon()?.loadDrawable(this), 144)
+        } catch (e: Exception) {
+            null
+        }
+        l.icon = photo ?: appIcon(sbn.packageName)
         l.onTap = { sendPi(n.contentIntent) }
 
         val acceptWords = listOf("answer", "accept", "terima", "jawab", "angkat")

@@ -52,6 +52,14 @@ class Prefs(ctx: Context) {
         get() = b("bt", true)
         set(v) { putB("bt", v) }
 
+    var faceEnabled: Boolean
+        get() = b("face", true)
+        set(v) { putB("face", v) }
+
+    var dndEnabled: Boolean
+        get() = b("dnd", true)
+        set(v) { putB("dnd", v) }
+
     var notifEnabled: Boolean
         get() = b("notif", true)
         set(v) { putB("notif", v) }

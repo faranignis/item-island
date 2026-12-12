@@ -142,6 +142,11 @@ class MainActivity : Activity() {
         ))
         root.addView(demoRow(
             btn("💬 Notifikasi") { demoNotif() },
+            btn("🙂 Face ID") { demoFace() },
+            btn("🌙 Fokus") { demoDnd() }
+        ))
+        root.addView(demoRow(
+            btn("🪫 Lemah") { demoLowBattery() },
             btn("✕ Bersihkan", Color.parseColor("#3A1D1D")) { island.clearAll() },
             View(this)
         ))
@@ -210,9 +215,11 @@ class MainActivity : Activity() {
         toggle(c5, "Musik", prefs.mediaEnabled) { prefs.mediaEnabled = it }
         toggle(c5, "Panggilan telepon", prefs.callEnabled) { prefs.callEnabled = it }
         toggle(c5, "Timer & stopwatch", prefs.timerEnabled) { prefs.timerEnabled = it }
-        toggle(c5, "Pengisian daya", prefs.chargingEnabled) { prefs.chargingEnabled = it }
+        toggle(c5, "Pengisian daya & baterai lemah", prefs.chargingEnabled) { prefs.chargingEnabled = it }
         toggle(c5, "Mode dering / senyap", prefs.ringerEnabled) { prefs.ringerEnabled = it }
         toggle(c5, "Bluetooth tersambung", prefs.btEnabled) { prefs.btEnabled = it }
+        toggle(c5, "Animasi Face ID saat buka kunci", prefs.faceEnabled) { prefs.faceEnabled = it }
+        toggle(c5, "Jangan Ganggu", prefs.dndEnabled) { prefs.dndEnabled = it }
         toggle(c5, "Notifikasi", prefs.notifEnabled) { prefs.notifEnabled = it }
         root.addView(c5, LinearLayout.LayoutParams(MP, WC))
 
@@ -357,10 +364,45 @@ class MainActivity : Activity() {
         l.title = "Timer"
         l.countDown = true
         l.whenMs = System.currentTimeMillis() + 5L * 60L * 1000L
-        l.actions = listOf(
-            ActionItem("Tambah 1 mnt") { l.whenMs += 60000L },
-            ActionItem("Berhenti") { island.onRemove("timer:demo") }
-        )
+        fun actions() {
+            val paused = l.frozenMs >= 0L
+            l.actions = listOf(
+                ActionItem(if (paused) "Lanjut" else "Jeda") {
+                    if (l.frozenMs >= 0L) {
+                        l.whenMs = System.currentTimeMillis() + l.frozenMs
+                        l.frozenMs = -1L
+                    } else {
+                        l.frozenMs = l.timerMs()
+                    }
+                    actions()
+                    island.onSubmit(l)
+                },
+                ActionItem("Batal") { island.onRemove("timer:demo") }
+            )
+        }
+        actions()
+        island.onSubmit(l)
+    }
+
+    private fun demoFace() {
+        val l = Live("faceid", Kind.FACEID)
+        island.onSubmit(l)
+        island.postDelayed({
+            val ok = Live("faceid", Kind.FACEID)
+            ok.level = 1
+            island.onSubmit(ok)
+        }, 1700L)
+    }
+
+    private fun demoDnd() {
+        val l = Live("dnd", Kind.DND)
+        l.playing = true
+        island.onSubmit(l)
+    }
+
+    private fun demoLowBattery() {
+        val l = Live("lowbattery", Kind.LOW_BATTERY)
+        l.level = 20
         island.onSubmit(l)
     }
 
@@ -375,7 +417,7 @@ class MainActivity : Activity() {
         val l = Live("ringer", Kind.RINGER)
         l.title = "Senyap"
         l.subtitle = "Mode dering"
-        l.emoji = "🔕"
+        l.emoji = "silent"
         island.onSubmit(l)
     }
 
@@ -383,7 +425,6 @@ class MainActivity : Activity() {
         val l = Live("bt", Kind.BLUETOOTH)
         l.title = "Headset Centrum"
         l.subtitle = "Tersambung"
-        l.emoji = "🎧"
         island.onSubmit(l)
     }
 

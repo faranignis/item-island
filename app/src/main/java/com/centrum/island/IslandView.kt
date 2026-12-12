@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Outline
@@ -11,6 +12,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -59,6 +61,8 @@ class IslandView(
     private var morph: ValueAnimator? = null
     private val ticks = ArrayList<() -> Unit>()
     private var ticking = false
+    private var faceView: FaceIdView? = null
+    private val timerTotal = HashMap<String, Long>()
 
     private val clearFlash = Runnable {
         flash = null
@@ -152,6 +156,9 @@ class IslandView(
             val prevTitle = lastTitle[l.key]
             val prevIncoming = wasIncoming[l.key] == true
             persistent[l.key] = l
+            if (l.kind == Kind.TIMER && l.countDown) {
+                timerTotal[l.key] = maxOf(timerTotal[l.key] ?: 0L, l.timerMs())
+            }
             lastTitle[l.key] = l.title
             wasIncoming[l.key] = l.incoming
             if (l.kind == Kind.CALL) {
@@ -167,7 +174,14 @@ class IslandView(
         } else {
             flash = l
             handler.removeCallbacks(clearFlash)
-            handler.postDelayed(clearFlash, if (l.kind == Kind.NOTIF) 5000L else 3200L)
+            val ms = when {
+                l.kind == Kind.NOTIF -> 5000L
+                l.kind == Kind.FACEID -> if (l.level == 1) 1900L else 4000L
+                else -> 3200L
+            }
+            handler.postDelayed(clearFlash, ms)
+            // pindai -> berhasil: animasikan tampilan yang sama, jangan dibangun ulang
+            if (l.kind == Kind.FACEID && l.level == 1) faceView?.succeed()
             buzz()
         }
         decide(true)
@@ -177,6 +191,11 @@ class IslandView(
         persistent.remove(key)
         lastTitle.remove(key)
         wasIncoming.remove(key)
+        timerTotal.remove(key)
+        if (flash?.key == key) {
+            flash = null
+            handler.removeCallbacks(clearFlash)
+        }
         if (expandedKey == key) expandedKey = null
         decide(true)
     }
@@ -190,6 +209,7 @@ class IslandView(
         persistent.clear()
         lastTitle.clear()
         wasIncoming.clear()
+        timerTotal.clear()
         flash = null
         expandedKey = null
         handler.removeCallbacks(clearFlash)
@@ -225,7 +245,7 @@ class IslandView(
         val cfg = "#" + idleW() + "x" + idleH() + prefs.alwaysShow + host.screenWidthPx()
         if (l == null) return "idle" + cfg
         return m.name + "|" + l.key + "|" + l.title + "|" + l.subtitle + "|" + l.playing + "|" +
-            l.incoming + "|" + l.level + "|" + l.emoji + "|" + System.identityHashCode(l.art) + "|" +
+            l.incoming + "|" + (if (l.kind == Kind.FACEID) 0 else l.level) + "|" + l.frozenMs + "|" + l.emoji + "|" + System.identityHashCode(l.art) + "|" +
             l.actions.size + cfg
     }
 
@@ -237,6 +257,7 @@ class IslandView(
         mode = m
         shown = l
         ticks.clear()
+        if (l?.kind != Kind.FACEID) faceView = null
 
         var newW = 0
         var newH = 0
@@ -255,8 +276,8 @@ class IslandView(
                 newR = newH / 2f
             }
             Mode.EXPANDED -> {
-                val w = expandedW()
-                val c = buildExpanded(l!!)
+                val w = widthFor(l!!.kind)
+                val c = buildExpanded(l)
                 c.measure(
                     MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
@@ -264,7 +285,7 @@ class IslandView(
                 content = c
                 newW = w
                 newH = maxOf(c.measuredHeight, idleH())
-                newR = minOf(dp(34).toFloat(), newH / 2f)
+                newR = minOf(dp(if (l.kind == Kind.FACEID) 38 else 42).toFloat(), newH / 2f)
             }
         }
         transition(content, newW, newH, newR, prev, anim)
@@ -431,20 +452,6 @@ class IslandView(
         return v
     }
 
-    private fun badge(symbol: String, bg: Int, sp: Float): TextView {
-        val v = TextView(context)
-        v.text = symbol
-        v.gravity = Gravity.CENTER
-        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-        v.setTextColor(Color.WHITE)
-        v.includeFontPadding = false
-        val g = GradientDrawable()
-        g.shape = GradientDrawable.OVAL
-        g.setColor(bg)
-        v.background = g
-        return v
-    }
-
     private fun roundedImage(bmp: Bitmap, radius: Int): ImageView {
         val iv = ImageView(context)
         iv.scaleType = ImageView.ScaleType.CENTER_CROP
@@ -470,20 +477,26 @@ class IslandView(
         return v
     }
 
-    private fun ctrl(res: Int, padDp: Int, click: () -> Unit): ImageView {
-        val v = ImageView(context)
-        v.setImageResource(res)
-        v.setColorFilter(Color.WHITE)
-        v.scaleType = ImageView.ScaleType.FIT_CENTER
-        v.setPadding(dp(padDp), dp(padDp / 2), dp(padDp), dp(padDp / 2))
-        v.setOnClickListener { click() }
-        return v
-    }
-
     private fun timerView(key: String, color: Int, sp: Float): TextView {
         val v = txt(Util.clock(live(key)?.timerMs() ?: 0L), sp, color, true)
         v.fontFeatureSettings = "tnum"
         registerTick { v.text = Util.clock(live(key)?.timerMs() ?: 0L) }
+        return v
+    }
+
+    /** Cincin timer: hitung mundur menyusut, stopwatch berputar tiap menit. */
+    private fun timerRing(key: String): View {
+        val v = RingView(context, Pal.ORANGE) {
+            val x = live(key)
+            val total = timerTotal[key] ?: 0L
+            when {
+                x == null -> 0f
+                !x.countDown -> (x.timerMs() % 60000L) / 60000f
+                total <= 0L -> 1f
+                else -> x.timerMs().toFloat() / total.toFloat()
+            }
+        }
+        registerTick { v.invalidate() }
         return v
     }
 
@@ -511,28 +524,49 @@ class IslandView(
         val left: View = when (l.kind) {
             Kind.MEDIA -> {
                 val b = l.art ?: l.icon
-                if (b != null) roundedImage(b, dp(7)) else badge("♪", Pal.PINK, 13f)
+                if (b != null) roundedImage(b, dp(7)) else IconView(context, IconView.Glyph.MUSIC, Pal.PINK)
             }
-            Kind.CALL -> badge("📞", Pal.GREEN, 12f)
-            Kind.TIMER -> badge("⏱", Pal.ORANGE, 12f)
-            else -> badge(if (l.emoji.isEmpty()) "•" else l.emoji, Pal.BLUE, 12f)
-        }
-        val llp = LayoutParams(dp(24), dp(24), Gravity.START or Gravity.CENTER_VERTICAL)
-        llp.marginStart = dp(10)
-        root.addView(left, llp)
-
-        val right: View = when (l.kind) {
-            Kind.MEDIA -> EqView(context, l.playing, Pal.PINK)
-            Kind.CALL -> if (l.incoming) txt("•••", 13f, Pal.GREEN, true) else timerView(key, Pal.GREEN, 13f)
-            Kind.TIMER -> timerView(key, Pal.ORANGE, 13f)
+            Kind.CALL -> IconView(context, IconView.Glyph.PHONE, Pal.GREEN, 0, 0.75f)
+            Kind.TIMER -> timerRing(key)
             else -> View(context)
         }
-        val isMedia = l.kind == Kind.MEDIA
-        val rlp = LayoutParams(
-            if (isMedia) dp(20) else WC,
-            if (isMedia) dp(16) else WC,
-            Gravity.END or Gravity.CENTER_VERTICAL
-        )
+        val ls = if (l.kind == Kind.MEDIA) 24 else 20
+        val llp = LayoutParams(dp(ls), dp(ls), Gravity.START or Gravity.CENTER_VERTICAL)
+        llp.marginStart = dp(11)
+
+        // panggilan berlangsung: ikon + durasi di kiri, gelombang di kanan
+        if (l.kind == Kind.CALL && !l.incoming) {
+            val group = hbox()
+            group.addView(left, LinearLayout.LayoutParams(dp(18), dp(18)))
+            val tlp = LinearLayout.LayoutParams(WC, WC)
+            tlp.marginStart = dp(5)
+            group.addView(timerView(key, Pal.GREEN, 13f), tlp)
+            val glp = LayoutParams(WC, WC, Gravity.START or Gravity.CENTER_VERTICAL)
+            glp.marginStart = dp(12)
+            root.addView(group, glp)
+        } else {
+            root.addView(left, llp)
+        }
+
+        var rw = WC
+        var rh = WC
+        val right: View = when (l.kind) {
+            Kind.MEDIA -> {
+                rw = dp(24)
+                rh = dp(18)
+                WaveView(context, l.playing, Util.accent(l.art, Pal.PINK))
+            }
+            Kind.CALL -> if (l.incoming) {
+                txt("•••", 13f, Pal.GREEN, true)
+            } else {
+                rw = dp(30)
+                rh = dp(16)
+                WaveView(context, true, Pal.GREEN)
+            }
+            Kind.TIMER -> timerView(key, Pal.ORANGE, 14f)
+            else -> View(context)
+        }
+        val rlp = LayoutParams(rw, rh, Gravity.END or Gravity.CENTER_VERTICAL)
         rlp.marginEnd = dp(14)
         root.addView(right, rlp)
         return root
@@ -544,34 +578,62 @@ class IslandView(
         Kind.MEDIA -> mediaExpanded(l)
         Kind.CALL -> callExpanded(l)
         Kind.TIMER -> timerExpanded(l)
-        Kind.CHARGING -> chargingExpanded(l)
+        Kind.CHARGING -> batteryPill("Mengisi daya", l.level, Pal.GREEN)
+        Kind.LOW_BATTERY -> batteryPill("Baterai lemah", l.level, Pal.RED)
+        Kind.RINGER -> ringerPill(l)
+        Kind.DND -> dndPill(l)
+        Kind.BLUETOOTH -> bluetoothPill(l)
         Kind.NOTIF -> notifExpanded(l)
-        else -> simpleExpanded(l)
+        Kind.FACEID -> faceTile(l)
+    }
+
+    /** Lebar kartu per fitur; pil pendek lebih sempit daripada kartu penuh. */
+    private fun widthFor(k: Kind): Int = when (k) {
+        Kind.FACEID -> dp(132)
+        Kind.RINGER -> minOf(maxW(), maxOf(idleW() + dp(150), dp(260)))
+        Kind.CHARGING, Kind.LOW_BATTERY, Kind.DND, Kind.BLUETOOTH -> minOf(maxW(), dp(330))
+        else -> expandedW()
+    }
+
+    private fun place(row: LinearLayout, v: View, w: Int, h: Int, start: Int = 0) {
+        val lp = LinearLayout.LayoutParams(w, h)
+        lp.marginStart = start
+        row.addView(v, lp)
+    }
+
+    /** Kolom teks yang mengisi sisa ruang: baris kecil abu-abu di atas, judul di bawah. */
+    private fun addColumn(row: LinearLayout, caption: View?, main: View, start: Int = dp(12)) {
+        val col = vbox()
+        if (caption != null) col.addView(caption)
+        val mlp = LinearLayout.LayoutParams(WC, WC)
+        if (caption != null) mlp.topMargin = dp(3)
+        col.addView(main, mlp)
+        val clp = LinearLayout.LayoutParams(0, WC, 1f)
+        clp.marginStart = start
+        clp.marginEnd = dp(8)
+        row.addView(col, clp)
     }
 
     private fun mediaExpanded(l: Live): View {
         val key = l.key
         val root = vbox()
-        root.setPadding(dp(20), dp(16), dp(20), dp(12))
+        root.setPadding(dp(20), dp(18), dp(20), dp(12))
 
         val top = hbox()
         val art = l.art ?: l.icon
-        if (art != null) {
-            top.addView(roundedImage(art, dp(12)), LinearLayout.LayoutParams(dp(58), dp(58)))
-        } else {
-            top.addView(badge("♪", Pal.SURFACE, 22f), LinearLayout.LayoutParams(dp(58), dp(58)))
-        }
+        val cover: View = if (art != null) roundedImage(art, dp(13))
+        else IconView(context, IconView.Glyph.MUSIC, Pal.WHITE, Pal.SURFACE)
+        place(top, cover, dp(56), dp(56))
         val col = vbox()
         col.addView(txt(l.title, 16f, Pal.WHITE, true))
-        val sub = txt(l.subtitle, 14f, Pal.GRAY)
         val sublp = LinearLayout.LayoutParams(MP, WC)
-        sublp.topMargin = dp(3)
-        col.addView(sub, sublp)
+        sublp.topMargin = dp(4)
+        col.addView(txt(l.subtitle, 15f, Pal.GRAY), sublp)
         val clp = LinearLayout.LayoutParams(0, WC, 1f)
-        clp.marginStart = dp(12)
+        clp.marginStart = dp(14)
         clp.marginEnd = dp(8)
         top.addView(col, clp)
-        top.addView(EqView(context, l.playing, Pal.PINK), LinearLayout.LayoutParams(dp(24), dp(20)))
+        place(top, WaveView(context, l.playing, Util.accent(l.art, Pal.PINK)), dp(30), dp(22))
         root.addView(top, LinearLayout.LayoutParams(MP, WC))
 
         if (l.duration > 0L) {
@@ -595,145 +657,210 @@ class IslandView(
                 }
             }
             val rlp = LinearLayout.LayoutParams(MP, WC)
-            rlp.topMargin = dp(10)
+            rlp.topMargin = dp(12)
             root.addView(row, rlp)
         }
 
-        val ctrls = hbox()
-        ctrls.gravity = Gravity.CENTER
-        ctrls.addView(
-            ctrl(android.R.drawable.ic_media_previous, 14) { live(key)?.onPrev?.invoke() },
-            LinearLayout.LayoutParams(dp(64), dp(46))
+        val ctrls = FrameLayout(context)
+        val mid = hbox()
+        mid.addView(ctrl(IconView.Glyph.PREV, 30) { live(key)?.onPrev?.invoke() },
+            LinearLayout.LayoutParams(dp(68), dp(48)))
+        mid.addView(
+            ctrl(if (l.playing) IconView.Glyph.PAUSE else IconView.Glyph.PLAY, 28) { live(key)?.onToggle?.invoke() },
+            LinearLayout.LayoutParams(dp(68), dp(48))
         )
+        mid.addView(ctrl(IconView.Glyph.NEXT, 30) { live(key)?.onNext?.invoke() },
+            LinearLayout.LayoutParams(dp(68), dp(48)))
+        ctrls.addView(mid, LayoutParams(WC, WC, Gravity.CENTER))
+        // pilih keluaran suara (speaker / headset)
         ctrls.addView(
-            ctrl(if (l.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, 10) {
-                live(key)?.onToggle?.invoke()
-            },
-            LinearLayout.LayoutParams(dp(64), dp(50))
-        )
-        ctrls.addView(
-            ctrl(android.R.drawable.ic_media_next, 14) { live(key)?.onNext?.invoke() },
-            LinearLayout.LayoutParams(dp(64), dp(46))
+            ctrl(IconView.Glyph.OUTPUT, 22) { openVolumePanel() },
+            LayoutParams(dp(34), dp(48), Gravity.END or Gravity.CENTER_VERTICAL)
         )
         val cl = LinearLayout.LayoutParams(MP, WC)
-        cl.topMargin = dp(4)
+        cl.topMargin = dp(6)
         root.addView(ctrls, cl)
         return root
     }
 
+    private fun openVolumePanel() {
+        try {
+            val i = Intent(Settings.Panel.ACTION_VOLUME)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun ctrl(glyph: IconView.Glyph, sizeDp: Int, click: () -> Unit): View {
+        val box = FrameLayout(context)
+        box.addView(IconView(context, glyph, Pal.WHITE), LayoutParams(dp(sizeDp), dp(sizeDp), Gravity.CENTER))
+        box.setOnClickListener { click() }
+        return box
+    }
+
+    private fun roundButton(glyph: IconView.Glyph, tint: Int, bg: Int, click: () -> Unit): View {
+        val v = IconView(context, glyph, tint, bg, 0.48f)
+        v.setOnClickListener { click() }
+        return v
+    }
+
+    private fun avatar(l: Live): View {
+        val ic = l.icon
+        if (ic != null) return roundedImage(ic, dp(24))
+        val v = txt(l.title.take(1).uppercase(), 20f, Pal.WHITE, true)
+        v.gravity = Gravity.CENTER
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.OVAL
+        g.setColor(Pal.SURFACE)
+        v.background = g
+        return v
+    }
+
     private fun callExpanded(l: Live): View {
         val key = l.key
-        val root = vbox()
-        root.setPadding(dp(20), dp(16), dp(20), dp(16))
-
-        val top = hbox()
-        top.addView(badge("📞", Pal.GREEN, 20f), LinearLayout.LayoutParams(dp(48), dp(48)))
-        val col = vbox()
-        col.addView(txt(l.title, 19f, Pal.WHITE, true))
-        val sublp = LinearLayout.LayoutParams(MP, WC)
-        sublp.topMargin = dp(4)
+        val row = hbox()
+        row.setPadding(dp(16), dp(16), dp(16), dp(16))
+        place(row, avatar(l), dp(48), dp(48))
+        val caption = if (l.incoming) txt("panggilan masuk", 12f, Pal.GRAY) else timerView(key, Pal.GREEN, 13f)
+        addColumn(row, caption, txt(l.title, 17f, Pal.WHITE, true))
         if (l.incoming) {
-            col.addView(txt(l.subtitle, 14f, Pal.GRAY), sublp)
-        } else {
-            col.addView(timerView(key, Pal.GREEN, 14f), sublp)
-        }
-        val clp = LinearLayout.LayoutParams(0, WC, 1f)
-        clp.marginStart = dp(12)
-        top.addView(col, clp)
-        root.addView(top, LinearLayout.LayoutParams(MP, WC))
-
-        val btns = hbox()
-        if (l.incoming) {
-            val a = LinearLayout.LayoutParams(0, dp(44), 1f)
-            a.marginEnd = dp(8)
-            btns.addView(pill("Tolak", Pal.RED) { live(key)?.decline?.invoke() }, a)
-            val b = LinearLayout.LayoutParams(0, dp(44), 1f)
-            b.marginStart = dp(8)
-            btns.addView(pill("Terima", Pal.GREEN) { live(key)?.accept?.invoke() }, b)
+            place(row, roundButton(IconView.Glyph.PHONE_END, Pal.WHITE, Pal.RED) { live(key)?.decline?.invoke() }, dp(48), dp(48))
+            place(row, roundButton(IconView.Glyph.PHONE, Pal.WHITE, Pal.GREEN) { live(key)?.accept?.invoke() }, dp(48), dp(48), dp(10))
         } else if (l.decline != null) {
-            btns.addView(pill("Akhiri", Pal.RED) { live(key)?.decline?.invoke() }, LinearLayout.LayoutParams(MP, dp(44)))
+            place(row, roundButton(IconView.Glyph.PHONE_END, Pal.WHITE, Pal.RED) { live(key)?.decline?.invoke() }, dp(48), dp(48))
         }
-        if (btns.childCount > 0) {
-            val lp = LinearLayout.LayoutParams(MP, WC)
-            lp.topMargin = dp(14)
-            root.addView(btns, lp)
-        }
-        return root
+        return row
     }
 
     private fun timerExpanded(l: Live): View {
         val key = l.key
-        val root = vbox()
-        root.setPadding(dp(20), dp(16), dp(20), dp(16))
+        val row = hbox()
+        row.setPadding(dp(16), dp(14), dp(20), dp(14))
 
-        val top = hbox()
-        top.addView(badge("⏱", Pal.ORANGE, 20f), LinearLayout.LayoutParams(dp(48), dp(48)))
-        val col = vbox()
-        col.addView(txt(l.title.ifEmpty { "Timer" }, 14f, Pal.GRAY))
-        val tlp = LinearLayout.LayoutParams(MP, WC)
-        tlp.topMargin = dp(4)
-        col.addView(timerView(key, Pal.ORANGE, 32f), tlp)
-        val clp = LinearLayout.LayoutParams(0, WC, 1f)
-        clp.marginStart = dp(14)
-        top.addView(col, clp)
-        root.addView(top, LinearLayout.LayoutParams(MP, WC))
+        // tombol jeda & batal jadi ikon bulat; aksi lain tetap berupa teks
+        val pauseWords = listOf("pause", "jeda")
+        val resumeWords = listOf("resume", "start", "lanjut", "mulai")
+        val cancelWords = listOf("cancel", "stop", "delete", "batal", "berhenti", "hapus")
+        fun find(words: List<String>): Int =
+            l.actions.indexOfFirst { a -> words.any { a.label.lowercase().contains(it) } }
 
-        val ar = actionsRow(l)
-        if (ar != null) {
-            val lp = LinearLayout.LayoutParams(MP, WC)
-            lp.topMargin = dp(14)
-            root.addView(ar, lp)
+        val pause = find(pauseWords)
+        val resume = if (pause < 0) find(resumeWords) else -1
+        val toggle = if (pause >= 0) pause else resume
+        val cancel = find(cancelWords)
+        var used = 0
+        if (toggle >= 0) {
+            val g = if (pause >= 0) IconView.Glyph.PAUSE else IconView.Glyph.PLAY
+            place(row, roundButton(g, Pal.ORANGE, Pal.ORANGE_DIM) { live(key)?.actions?.getOrNull(toggle)?.action?.invoke() }, dp(46), dp(46))
+            used++
         }
+        if (cancel >= 0) {
+            place(row, roundButton(IconView.Glyph.CLOSE, Pal.WHITE, Pal.SURFACE) { live(key)?.actions?.getOrNull(cancel)?.action?.invoke() },
+                dp(46), dp(46), if (used > 0) dp(10) else 0)
+            used++
+        }
+
+        val space = View(context)
+        row.addView(space, LinearLayout.LayoutParams(0, 1, 1f))
+        val name = txt(l.title.ifEmpty { "Timer" }, 14f, Pal.ORANGE)
+        name.maxWidth = dp(90)
+        row.addView(name)
+        val time = timerView(key, Pal.ORANGE, 36f)
+        time.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        val tlp = LinearLayout.LayoutParams(WC, WC)
+        tlp.marginStart = dp(8)
+        row.addView(time, tlp)
+
+        val others = l.actions.indices.filter { it != toggle && it != cancel }.take(2)
+        if (others.isEmpty()) return row
+        val root = vbox()
+        root.addView(row, LinearLayout.LayoutParams(MP, WC))
+        val extra = hbox()
+        extra.setPadding(dp(16), 0, dp(16), dp(14))
+        for ((n, i) in others.withIndex()) {
+            val b = pill(l.actions[i].label, Pal.SURFACE) { live(key)?.actions?.getOrNull(i)?.action?.invoke() }
+            val lp = LinearLayout.LayoutParams(0, dp(38), 1f)
+            if (n > 0) lp.marginStart = dp(10)
+            extra.addView(b, lp)
+        }
+        root.addView(extra, LinearLayout.LayoutParams(MP, WC))
         return root
     }
 
-    private fun chargingExpanded(l: Live): View {
-        val root = hbox()
-        root.setPadding(dp(20), dp(16), dp(22), dp(16))
-        root.addView(badge("⚡", Pal.GREEN, 20f), LinearLayout.LayoutParams(dp(44), dp(44)))
-        val col = vbox()
-        col.addView(txt("Mengisi daya", 13f, Pal.GRAY))
-        val plp = LinearLayout.LayoutParams(MP, WC)
-        plp.topMargin = dp(4)
-        col.addView(txt(l.level.toString() + "%", 26f, Pal.WHITE, true), plp)
-        val clp = LinearLayout.LayoutParams(0, WC, 1f)
-        clp.marginStart = dp(14)
-        root.addView(col, clp)
-        root.addView(BatteryView(context, l.level), LinearLayout.LayoutParams(dp(48), dp(24)))
-        return root
+    private fun pillRow(left: Int = 14): LinearLayout {
+        val row = hbox()
+        row.setPadding(dp(left), dp(10), dp(18), dp(10))
+        row.minimumHeight = maxOf(dp(46), idleH())
+        return row
     }
 
-    private fun simpleExpanded(l: Live): View {
-        val root = hbox()
-        root.setPadding(dp(20), dp(16), dp(22), dp(16))
-        val bg = if (l.kind == Kind.BLUETOOTH) Pal.BLUE else Pal.SURFACE
-        root.addView(
-            badge(if (l.emoji.isEmpty()) "•" else l.emoji, bg, 20f),
-            LinearLayout.LayoutParams(dp(44), dp(44))
-        )
-        val col = vbox()
-        col.addView(txt(l.subtitle, 13f, Pal.GRAY))
-        val tlp = LinearLayout.LayoutParams(MP, WC)
-        tlp.topMargin = dp(4)
-        col.addView(txt(l.title, 20f, Pal.WHITE, true), tlp)
-        val clp = LinearLayout.LayoutParams(0, WC, 1f)
-        clp.marginStart = dp(14)
-        root.addView(col, clp)
-        return root
+    private fun batteryPill(label: String, level: Int, color: Int): View {
+        val row = pillRow(20)
+        row.addView(txt(label, 15f, Pal.WHITE, true), LinearLayout.LayoutParams(0, WC, 1f))
+        row.addView(txt("$level%", 15f, color, true))
+        place(row, BatteryView(context, level, color), dp(30), dp(15), dp(8))
+        return row
+    }
+
+    private fun ringerPill(l: Live): View {
+        val silent = l.emoji == "silent"
+        val glyph = when (l.emoji) {
+            "silent" -> IconView.Glyph.BELL_OFF
+            "vibrate" -> IconView.Glyph.VIBRATE
+            else -> IconView.Glyph.BELL
+        }
+        val row = pillRow(8)
+        row.setPadding(dp(8), dp(7), dp(18), dp(7))
+        row.minimumHeight = maxOf(dp(40), idleH())
+        // kapsul merah (senyap) atau abu-abu di kiri
+        val capsule = FrameLayout(context)
+        val bg = GradientDrawable()
+        bg.cornerRadius = dp(13).toFloat()
+        bg.setColor(if (silent) Pal.RED else Pal.SURFACE)
+        capsule.background = bg
+        capsule.addView(IconView(context, glyph, Pal.WHITE), LayoutParams(dp(17), dp(17), Gravity.CENTER))
+        place(row, capsule, dp(46), dp(26))
+        row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        row.addView(txt(l.title, 15f, if (silent) Pal.RED else Pal.WHITE, true))
+        return row
+    }
+
+    private fun dndPill(l: Live): View {
+        val row = pillRow(12)
+        val circle = if (l.playing) Pal.WHITE else Pal.SURFACE
+        place(row, IconView(context, IconView.Glyph.MOON, Pal.PURPLE, circle), dp(36), dp(36))
+        addColumn(row, null, txt("Jangan Ganggu", 15f, Pal.WHITE, true))
+        row.addView(txt(if (l.playing) "Aktif" else "Mati", 15f, if (l.playing) Pal.PURPLE_TEXT else Pal.GRAY, true))
+        return row
+    }
+
+    private fun bluetoothPill(l: Live): View {
+        val row = pillRow(18)
+        place(row, IconView(context, IconView.Glyph.EARBUDS, Pal.LIGHT), dp(32), dp(32))
+        addColumn(row, txt(l.subtitle, 12f, Pal.GRAY), txt(l.title, 16f, Pal.WHITE, true), dp(14))
+        return row
+    }
+
+    private fun faceTile(l: Live): View {
+        val box = FrameLayout(context)
+        box.minimumHeight = dp(132)
+        val face = FaceIdView(context)
+        if (l.level == 1) face.succeed()
+        faceView = face
+        box.addView(face, LayoutParams(dp(92), dp(92), Gravity.CENTER))
+        return box
     }
 
     private fun notifExpanded(l: Live): View {
         val root = vbox()
-        root.setPadding(dp(18), dp(14), dp(18), dp(14))
+        root.setPadding(dp(14), dp(12), dp(18), dp(12))
 
-        val top = LinearLayout(context)
-        top.orientation = LinearLayout.HORIZONTAL
+        val top = hbox()
         val ic = l.icon
-        if (ic != null) {
-            top.addView(roundedImage(ic, dp(10)), LinearLayout.LayoutParams(dp(42), dp(42)))
-        } else {
-            top.addView(badge("🔔", Pal.SURFACE, 18f), LinearLayout.LayoutParams(dp(42), dp(42)))
-        }
+        val pic: View = if (ic != null) roundedImage(ic, dp(21))
+        else IconView(context, IconView.Glyph.BELL, Pal.WHITE, Pal.SURFACE)
+        place(top, pic, dp(42), dp(42))
         val col = vbox()
         col.addView(txt(l.appName, 12f, Pal.GRAY))
         val t = LinearLayout.LayoutParams(MP, WC)
@@ -742,7 +869,7 @@ class IslandView(
         if (l.subtitle.isNotEmpty()) {
             val s = LinearLayout.LayoutParams(MP, WC)
             s.topMargin = dp(2)
-            col.addView(txt(l.subtitle, 14f, Pal.LIGHT, false, 2), s)
+            col.addView(txt(l.subtitle, 14f, Pal.GRAY, false, 2), s)
         }
         val clp = LinearLayout.LayoutParams(0, WC, 1f)
         clp.marginStart = dp(12)

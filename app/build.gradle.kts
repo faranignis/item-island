@@ -11,8 +11,8 @@ android {
         applicationId = "com.centrum.island"
         minSdk = 29          // Android 10
         targetSdk = 34       // jalan normal di Android 10 sampai 16
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     buildTypes {

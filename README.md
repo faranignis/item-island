@@ -11,13 +11,18 @@ Bluetooth, dan notifikasi.
 | Musik | cover + equalizer | cover, judul, progres, prev / play / next |
 | Panggilan | ikon + timer | Tolak / Terima, atau Akhiri + timer |
 | Timer / stopwatch | ikon + waktu berjalan | waktu besar + tombol aksi dari notifikasi |
-| Pengisian daya | – | persentase + ikon baterai |
+| Pengisian daya / baterai lemah | – | pil dengan persentase + baterai |
 | Mode dering | – | Senyap / Getar / Dering |
+| Jangan Ganggu | – | bulan + Aktif / Mati |
+| Face ID (animasi) | – | pindai saat layar terkunci menyala, centang saat terbuka |
 | Bluetooth | – | nama perangkat tersambung |
 | Notifikasi | – | ikon, aplikasi, judul, isi |
 
 Gesture: ketuk pulau untuk membuka, ketuk kartu untuk membuka aplikasinya, geser ke atas untuk menutup.
 Di dalam aplikasi ada pratinjau hidup, slider lebar/tinggi/posisi pil, dan saklar tiap fitur.
+
+> Face ID di sini hanya **animasi**. Pengenalan wajah dan buka kunci tetap dilakukan Android;
+> centang muncul saat HP berhasil dibuka dengan cara apa pun (wajah, sidik jari, PIN).
 
 ## Build
 

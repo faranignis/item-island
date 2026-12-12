@@ -3,7 +3,7 @@ package com.centrum.island
 import android.graphics.Bitmap
 import android.os.SystemClock
 
-enum class Kind { MEDIA, CALL, TIMER, CHARGING, RINGER, BLUETOOTH, NOTIF }
+enum class Kind { MEDIA, CALL, TIMER, CHARGING, RINGER, BLUETOOTH, NOTIF, FACEID, DND, LOW_BATTERY }
 
 class ActionItem(val label: String, val action: () -> Unit)
 
@@ -28,8 +28,11 @@ class Live(val key: String, val kind: Kind) {
     var countDown: Boolean = false
     var incoming: Boolean = false
 
-    // baterai
+    // baterai (untuk FACEID: 0 = memindai, 1 = berhasil)
     var level: Int = 0
+
+    // timer yang dijeda: nilai yang dibekukan, -1 = berjalan
+    var frozenMs: Long = -1L
 
     var actions: List<ActionItem> = emptyList()
     var onTap: (() -> Unit)? = null
@@ -59,6 +62,7 @@ class Live(val key: String, val kind: Kind) {
     }
 
     fun timerMs(): Long {
+        if (frozenMs >= 0L) return frozenMs
         val now = System.currentTimeMillis()
         return if (countDown) (whenMs - now).coerceAtLeast(0L) else (now - whenMs).coerceAtLeast(0L)
     }

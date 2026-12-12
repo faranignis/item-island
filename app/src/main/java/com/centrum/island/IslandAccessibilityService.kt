@@ -1,6 +1,8 @@
 package com.centrum.island
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
@@ -151,9 +153,14 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_POWER_CONNECTED -> if (prefs.chargingEnabled) postCharging()
+                Intent.ACTION_POWER_CONNECTED -> if (prefs.chargingEnabled) postBattery(Kind.CHARGING)
                 AudioManager.RINGER_MODE_CHANGED_ACTION -> if (prefs.ringerEnabled) postRinger()
                 BluetoothDevice.ACTION_ACL_CONNECTED -> if (prefs.btEnabled) postBluetooth(i)
+                Intent.ACTION_BATTERY_LOW -> if (prefs.chargingEnabled) postBattery(Kind.LOW_BATTERY)
+                NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> if (prefs.dndEnabled) postDnd()
+                Intent.ACTION_SCREEN_ON -> if (prefs.faceEnabled && isLocked()) postFace(false)
+                Intent.ACTION_USER_PRESENT -> if (prefs.faceEnabled) postFace(true)
+                Intent.ACTION_SCREEN_OFF -> IslandBus.remove("faceid")
             }
         }
     }
@@ -164,6 +171,11 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         f.addAction(Intent.ACTION_POWER_CONNECTED)
         f.addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
         f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+        f.addAction(Intent.ACTION_BATTERY_LOW)
+        f.addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+        f.addAction(Intent.ACTION_SCREEN_ON)
+        f.addAction(Intent.ACTION_USER_PRESENT)
+        f.addAction(Intent.ACTION_SCREEN_OFF)
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(receiver, f, Context.RECEIVER_EXPORTED)
         } else {
@@ -172,13 +184,30 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         receiversOn = true
     }
 
-    private fun postCharging() {
+    private fun isLocked(): Boolean =
+        (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+
+    private fun postFace(success: Boolean) {
+        val l = Live("faceid", Kind.FACEID)
+        l.level = if (success) 1 else 0
+        IslandBus.submit(l)
+    }
+
+    private fun postDnd() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val filter = nm.currentInterruptionFilter
+        if (filter == NotificationManager.INTERRUPTION_FILTER_UNKNOWN) return
+        val l = Live("dnd", Kind.DND)
+        l.playing = filter != NotificationManager.INTERRUPTION_FILTER_ALL
+        IslandBus.submit(l)
+    }
+
+    private fun postBattery(kind: Kind) {
         val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val lvl = bi?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = bi?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val l = Live("charging", Kind.CHARGING)
+        val l = Live(if (kind == Kind.CHARGING) "charging" else "lowbattery", kind)
         l.level = if (lvl >= 0 && scale > 0) lvl * 100 / scale else 0
-        l.title = "Mengisi daya"
         IslandBus.submit(l)
     }
 
@@ -189,15 +218,15 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         when (am.ringerMode) {
             AudioManager.RINGER_MODE_SILENT -> {
                 l.title = "Senyap"
-                l.emoji = "🔕"
+                l.emoji = "silent"
             }
             AudioManager.RINGER_MODE_VIBRATE -> {
                 l.title = "Getar"
-                l.emoji = "📳"
+                l.emoji = "vibrate"
             }
             else -> {
                 l.title = "Dering"
-                l.emoji = "🔔"
+                l.emoji = "ring"
             }
         }
         IslandBus.submit(l)
@@ -228,7 +257,6 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         val l = Live("bt", Kind.BLUETOOTH)
         l.title = if (name.isNullOrEmpty()) "Perangkat Bluetooth" else name
         l.subtitle = "Tersambung"
-        l.emoji = "🎧"
         IslandBus.submit(l)
     }
 }
