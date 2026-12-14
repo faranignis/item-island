@@ -222,6 +222,7 @@ class MainActivity : Activity() {
         toggle(c5, "Animasi Face ID saat buka kunci", prefs.faceEnabled) { prefs.faceEnabled = it }
         toggle(c5, "Jangan Ganggu", prefs.dndEnabled) { prefs.dndEnabled = it }
         toggle(c5, "Notifikasi", prefs.notifEnabled) { prefs.notifEnabled = it }
+        toggle(c5, "Notifikasi ringkas (ikon aplikasi saja)", prefs.notifCompact) { prefs.notifCompact = it }
         root.addView(c5, LinearLayout.LayoutParams(MP, WC))
 
         root.addView(gap(14))
@@ -432,6 +433,7 @@ class MainActivity : Activity() {
     private fun demoNotif() {
         val l = Live("notif", Kind.NOTIF)
         l.appName = "Pesan"
+        l.appIcon = Util.toBitmap(packageManager.getApplicationIcon(packageName), 96)
         l.title = "Rina"
         l.subtitle = "Besok jadi ketemu jam 3 sore di kafe biasa?"
         island.onSubmit(l)

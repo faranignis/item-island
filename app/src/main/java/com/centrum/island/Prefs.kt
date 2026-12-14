@@ -33,6 +33,11 @@ class Prefs(ctx: Context) {
         get() = b("outline", true)
         set(v) { putB("outline", v) }
 
+    // Model notifikasi: true = ringkas (ikon aplikasi saja), false = kartu penuh
+    var notifCompact: Boolean
+        get() = b("notifCompact", false)
+        set(v) { putB("notifCompact", v) }
+
     var mediaEnabled: Boolean
         get() = b("media", true)
         set(v) { putB("media", v) }

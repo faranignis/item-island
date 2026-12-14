@@ -121,6 +121,7 @@ class IslandView(
     private var targetW = -1
     private var targetH = -1
     private var titleChangedAt = 0L
+    private var flashOpened = false // notifikasi ringkas sudah diketuk jadi kartu
 
     /**
      * Kotak bersudut lengkung menerus (squircle). smooth 0 = sudut bulat biasa,
@@ -240,6 +241,7 @@ class IslandView(
             }
         } else {
             flash = l
+            flashOpened = false
             handler.removeCallbacks(clearFlash)
             val ms = when {
                 l.kind == Kind.NOTIF -> 5000L
@@ -302,6 +304,7 @@ class IslandView(
         val exp = if (ek != null) persistent[ek] else null
         when {
             exp != null && exp.kind == Kind.CALL && exp.incoming -> show(exp, Mode.EXPANDED, anim)
+            f != null && f.kind == Kind.NOTIF && prefs.notifCompact && !flashOpened -> show(f, Mode.COMPACT, anim)
             f != null -> show(f, Mode.EXPANDED, anim)
             exp != null -> show(exp, Mode.EXPANDED, anim)
             top != null -> show(top, Mode.COMPACT, anim)
@@ -340,7 +343,7 @@ class IslandView(
             }
             Mode.COMPACT -> {
                 content = buildCompact(l!!)
-                newW = compactW()
+                newW = if (l.kind == Kind.NOTIF) minOf(idleW() + dp(64), maxW()) else compactW()
                 newH = idleH()
                 newR = newH / 2f
             }
@@ -483,7 +486,12 @@ class IslandView(
         when (mode) {
             Mode.COMPACT -> {
                 val s = shown
-                if (s != null) {
+                if (s != null && s.kind == Kind.NOTIF) {
+                    // ringkas -> kartu penuh, waktu tampil dimulai lagi
+                    flashOpened = true
+                    handler.removeCallbacks(clearFlash)
+                    handler.postDelayed(clearFlash, 5000L)
+                } else if (s != null) {
                     expandedKey = s.key
                     scheduleCollapse(7000L)
                 }
@@ -637,9 +645,13 @@ class IslandView(
             }
             Kind.CALL -> IconView(context, IconView.Glyph.PHONE, Pal.GREEN, 0, 0.75f)
             Kind.TIMER -> timerRing(key)
+            Kind.NOTIF -> {
+                val b = l.appIcon ?: l.icon
+                if (b != null) roundedImage(b, dp(7)) else IconView(context, IconView.Glyph.BELL, Pal.WHITE)
+            }
             else -> View(context)
         }
-        val ls = if (l.kind == Kind.MEDIA) 24 else 20
+        val ls = if (l.kind == Kind.MEDIA || l.kind == Kind.NOTIF) 22 else 20
         val llp = LayoutParams(dp(ls), dp(ls), Gravity.START or Gravity.CENTER_VERTICAL)
         llp.marginStart = dp(11)
 

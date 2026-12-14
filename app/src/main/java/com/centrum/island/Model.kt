@@ -14,6 +14,7 @@ class Live(val key: String, val kind: Kind) {
     var appName: String = ""
     var emoji: String = ""
     var icon: Bitmap? = null
+    var appIcon: Bitmap? = null
     var art: Bitmap? = null
 
     // musik

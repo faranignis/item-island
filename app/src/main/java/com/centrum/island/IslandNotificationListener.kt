@@ -255,7 +255,8 @@ class IslandNotificationListener : NotificationListenerService() {
             big = Util.toBitmap(n.getLargeIcon()?.loadDrawable(this), 96)
         } catch (e: Exception) {
         }
-        l.icon = big ?: appIcon(pkg)
+        l.appIcon = appIcon(pkg)
+        l.icon = big ?: l.appIcon
         l.onTap = { sendPi(n.contentIntent) }
         IslandBus.submit(l)
     }
