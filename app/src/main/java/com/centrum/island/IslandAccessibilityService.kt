@@ -1,6 +1,8 @@
 package com.centrum.island
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
@@ -65,6 +67,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         lp.y = dp(prefs.offsetYDp)
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         lp.title = "Centrum"
+        disableMoveAnimation(lp)
 
         try {
             wm.addView(r, lp)
@@ -102,19 +105,32 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         island = null
     }
 
+    /** Matikan animasi geser bawaan sistem saat ukuran jendela berubah (tidak semua HP mengizinkan). */
+    private fun disableMoveAnimation(p: WindowManager.LayoutParams) {
+        try {
+            val field = WindowManager.LayoutParams::class.java.getField("privateFlags")
+            field.setInt(p, field.getInt(p) or 0x40) // PRIVATE_FLAG_NO_MOVE_ANIMATION
+        } catch (e: Exception) {
+        }
+    }
+
     // ---------------------------------------------------------------- Host
 
     override fun resizeWindow(w: Int, h: Int, touchable: Boolean) {
         if (!attached) return
         val r = root ?: return
-        lp.width = w
-        lp.height = h
-        lp.y = dp(prefs.offsetYDp)
-        lp.flags = if (touchable) {
+        val y = dp(prefs.offsetYDp)
+        val flags = if (touchable) {
             lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         } else {
             lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
+        // jangan sentuh jendela kalau tidak ada yang berubah
+        if (lp.width == w && lp.height == h && lp.y == y && lp.flags == flags) return
+        lp.width = w
+        lp.height = h
+        lp.y = y
+        lp.flags = flags
         try {
             wm.updateViewLayout(r, lp)
         } catch (e: Exception) {
@@ -151,9 +167,14 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_POWER_CONNECTED -> if (prefs.chargingEnabled) postCharging()
+                Intent.ACTION_POWER_CONNECTED -> if (prefs.chargingEnabled) postBattery(Kind.CHARGING)
                 AudioManager.RINGER_MODE_CHANGED_ACTION -> if (prefs.ringerEnabled) postRinger()
                 BluetoothDevice.ACTION_ACL_CONNECTED -> if (prefs.btEnabled) postBluetooth(i)
+                Intent.ACTION_BATTERY_LOW -> if (prefs.chargingEnabled) postBattery(Kind.LOW_BATTERY)
+                NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> if (prefs.dndEnabled) postDnd()
+                Intent.ACTION_SCREEN_ON -> if (prefs.faceEnabled && isLocked()) postFace(false)
+                Intent.ACTION_USER_PRESENT -> if (prefs.faceEnabled) postFace(true)
+                Intent.ACTION_SCREEN_OFF -> IslandBus.remove("faceid")
             }
         }
     }
@@ -164,6 +185,11 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         f.addAction(Intent.ACTION_POWER_CONNECTED)
         f.addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
         f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+        f.addAction(Intent.ACTION_BATTERY_LOW)
+        f.addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+        f.addAction(Intent.ACTION_SCREEN_ON)
+        f.addAction(Intent.ACTION_USER_PRESENT)
+        f.addAction(Intent.ACTION_SCREEN_OFF)
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(receiver, f, Context.RECEIVER_EXPORTED)
         } else {
@@ -172,13 +198,30 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         receiversOn = true
     }
 
-    private fun postCharging() {
+    private fun isLocked(): Boolean =
+        (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+
+    private fun postFace(success: Boolean) {
+        val l = Live("faceid", Kind.FACEID)
+        l.level = if (success) 1 else 0
+        IslandBus.submit(l)
+    }
+
+    private fun postDnd() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val filter = nm.currentInterruptionFilter
+        if (filter == NotificationManager.INTERRUPTION_FILTER_UNKNOWN) return
+        val l = Live("dnd", Kind.DND)
+        l.playing = filter != NotificationManager.INTERRUPTION_FILTER_ALL
+        IslandBus.submit(l)
+    }
+
+    private fun postBattery(kind: Kind) {
         val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val lvl = bi?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = bi?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val l = Live("charging", Kind.CHARGING)
+        val l = Live(if (kind == Kind.CHARGING) "charging" else "lowbattery", kind)
         l.level = if (lvl >= 0 && scale > 0) lvl * 100 / scale else 0
-        l.title = "Mengisi daya"
         IslandBus.submit(l)
     }
 
@@ -189,15 +232,15 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         when (am.ringerMode) {
             AudioManager.RINGER_MODE_SILENT -> {
                 l.title = "Senyap"
-                l.emoji = "🔕"
+                l.emoji = "silent"
             }
             AudioManager.RINGER_MODE_VIBRATE -> {
                 l.title = "Getar"
-                l.emoji = "📳"
+                l.emoji = "vibrate"
             }
             else -> {
                 l.title = "Dering"
-                l.emoji = "🔔"
+                l.emoji = "ring"
             }
         }
         IslandBus.submit(l)
@@ -228,7 +271,6 @@ class IslandAccessibilityService : AccessibilityService(), IslandView.Host {
         val l = Live("bt", Kind.BLUETOOTH)
         l.title = if (name.isNullOrEmpty()) "Perangkat Bluetooth" else name
         l.subtitle = "Tersambung"
-        l.emoji = "🎧"
         IslandBus.submit(l)
     }
 }

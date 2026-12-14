@@ -28,6 +28,16 @@ class Prefs(ctx: Context) {
         get() = b("always", true)
         set(v) { putB("always", v) }
 
+    // Garis tepi tipis supaya pulau tetap terlihat di wallpaper gelap
+    var outlineEnabled: Boolean
+        get() = b("outline", true)
+        set(v) { putB("outline", v) }
+
+    // Model notifikasi: true = ringkas (ikon aplikasi saja), false = kartu penuh
+    var notifCompact: Boolean
+        get() = b("notifCompact", false)
+        set(v) { putB("notifCompact", v) }
+
     var mediaEnabled: Boolean
         get() = b("media", true)
         set(v) { putB("media", v) }
@@ -51,6 +61,14 @@ class Prefs(ctx: Context) {
     var btEnabled: Boolean
         get() = b("bt", true)
         set(v) { putB("bt", v) }
+
+    var faceEnabled: Boolean
+        get() = b("face", true)
+        set(v) { putB("face", v) }
+
+    var dndEnabled: Boolean
+        get() = b("dnd", true)
+        set(v) { putB("dnd", v) }
 
     var notifEnabled: Boolean
         get() = b("notif", true)

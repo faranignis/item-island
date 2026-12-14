@@ -20,6 +20,9 @@ object Pal {
     val ORANGE: Int = Color.parseColor("#FF9F0A")
     val BLUE: Int = Color.parseColor("#0A84FF")
     val PINK: Int = Color.parseColor("#FF375F")
+    val PURPLE: Int = Color.parseColor("#5E5CE6")
+    val PURPLE_TEXT: Int = Color.parseColor("#7D7AFF")
+    val ORANGE_DIM: Int = Color.parseColor("#5C3D0A")
 }
 
 object Util {
@@ -33,6 +36,22 @@ object Util {
             b
         } catch (e: Exception) {
             null
+        }
+    }
+
+    /** Warna rata-rata sampul album, dicerahkan supaya terbaca di latar hitam. */
+    fun accent(b: Bitmap?, fallback: Int): Int {
+        if (b == null) return fallback
+        return try {
+            val one = Bitmap.createScaledBitmap(b, 1, 1, true)
+            val hsv = FloatArray(3)
+            android.graphics.Color.colorToHSV(one.getPixel(0, 0), hsv)
+            if (hsv[1] < 0.15f) return fallback
+            hsv[1] = hsv[1].coerceAtLeast(0.45f)
+            hsv[2] = hsv[2].coerceAtLeast(0.9f)
+            android.graphics.Color.HSVToColor(hsv)
+        } catch (e: Exception) {
+            fallback
         }
     }
 
